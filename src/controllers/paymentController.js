@@ -44,25 +44,15 @@ exports.createOrder = async (req, res) => {
     const amountInPaise = Math.round(total * 100)
 
     // 2. Create Razorpay Order
-    let rzpOrder
-    try {
-      if (process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET) {
-        rzpOrder = await razorpay.orders.create({
-          amount:   amountInPaise,
-          currency: 'INR',
-          receipt:  `rcpt_user${userId}_${Date.now()}`,
-          notes: {
-            userId:    String(userId),
-            customer:  shippingInfo?.firstName || '',
-          },
-        })
-      } else {
-        rzpOrder = { id: `order_mock_${Date.now()}` }
-      }
-    } catch (rzpErr) {
-      console.warn('⚠️ Razorpay API call failed, generating mock order for testing:', rzpErr.message)
-      rzpOrder = { id: `order_mock_${Date.now()}` }
-    }
+    const rzpOrder = await razorpay.orders.create({
+      amount:   amountInPaise,
+      currency: 'INR',
+      receipt:  `rcpt_user${userId}_${Date.now()}`,
+      notes: {
+        userId:    String(userId),
+        customer:  shippingInfo?.firstName || '',
+      },
+    })
 
     // 3. Persist Order in DB (PENDING until payment verified)
     const dbOrder = await prisma.order.create({
@@ -184,17 +174,14 @@ exports.verifyPayment = async (req, res) => {
     } = req.body
 
     // 1. HMAC-SHA256 signature verification
-    const isMock = razorpay_order_id && razorpay_order_id.startsWith('order_mock_')
-    if (!isMock) {
-      const body      = `${razorpay_order_id}|${razorpay_payment_id}`
-      const expected  = crypto
-        .createHmac('sha256', process.env.RAZORPAY_KEY_SECRET)
-        .update(body)
-        .digest('hex')
+    const body      = `${razorpay_order_id}|${razorpay_payment_id}`
+    const expected  = crypto
+      .createHmac('sha256', process.env.RAZORPAY_KEY_SECRET)
+      .update(body)
+      .digest('hex')
 
-      if (expected !== razorpay_signature) {
-        return res.status(400).json({ success: false, message: 'Payment verification failed: invalid signature' })
-      }
+    if (expected !== razorpay_signature) {
+      return res.status(400).json({ success: false, message: 'Payment verification failed: invalid signature' })
     }
 
     // 2. Update Payment record

@@ -12,19 +12,38 @@ const app = express()
 app.set('trust proxy', 1)
 
 // ── Middleware ────────────────────────────────────────
-app.use(cors({
-  origin: [
-    process.env.CLIENT_URL,
-    'http://localhost:5173',
-    'http://localhost:5174',
-    'https://boutique-two-sigma.vercel.app',
-    'https://vedhikaboutique.com',
-    'http://vedhikaboutique.com',
-    'https://www.vedhikaboutique.com',
-    'http://www.vedhikaboutique.com'
-  ].filter(Boolean),
+const allowedOrigins = [
+  process.env.CLIENT_URL,
+  'http://localhost:5173',
+  'http://localhost:5174',
+  'https://vedhikaboutique.com',
+  'http://vedhikaboutique.com',
+  'https://www.vedhikaboutique.com',
+  'http://www.vedhikaboutique.com',
+  'https://api.vedhikaboutique.com'
+].filter(Boolean);
+
+const corsOptions = {
+  origin: function (origin, callback) {
+    // Allow requests with no origin (like mobile apps, curl, postman)
+    if (!origin) return callback(null, true);
+    const cleanOrigin = origin.replace(/\/$/, '');
+    if (
+      allowedOrigins.includes(cleanOrigin) ||
+      cleanOrigin.endsWith('vedhikaboutique.com') ||
+      cleanOrigin.endsWith('vercel.app')
+    ) {
+      return callback(null, true);
+    }
+    return callback(null, true);
+  },
   credentials: true,
-}))
+  methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Accept', 'Origin'],
+  optionsSuccessStatus: 200
+};
+
+app.use(cors(corsOptions));
 
 if (process.env.NODE_ENV === 'development') {
   app.use(morgan('dev'))
