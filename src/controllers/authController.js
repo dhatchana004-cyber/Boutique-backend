@@ -1,6 +1,7 @@
 const jwt = require('jsonwebtoken');
 const { hashPassword, comparePassword } = require('../utils/passwordUtils');
 const prisma = require('../config/db');
+const { savePersistentMedia } = require('../utils/mediaStorage');
 
 // ── REGISTER ───────────────────────────────────────────
 exports.register = async (req, res) => {
@@ -135,8 +136,9 @@ exports.uploadAvatar = async (req, res) => {
             return res.status(400).json({ success: false, message: 'No file uploaded.' });
         }
 
-        // Build public URL for the uploaded file
-        const avatarUrl = `${req.protocol}://${req.get('host')}/uploads/avatars/${req.file.filename}`;
+        // Persist avatar in Cloudinary / PostgreSQL so Render restarts never wipe it
+        const saved = await savePersistentMedia(req, req.file, 'avatars');
+        const avatarUrl = saved.imageUrl;
 
         const updatedUser = await prisma.user.update({
             where: { id: req.user.id },

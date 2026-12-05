@@ -1,5 +1,6 @@
 const prisma = require('../config/db')
 const { hashPassword } = require('../utils/passwordUtils')
+const { savePersistentMedia } = require('../utils/mediaStorage')
 // GET /api/admin/stats — Dashboard overview cards
 exports.getStats = async (req, res) => {
   try {
@@ -36,6 +37,7 @@ exports.getOrders = async (req, res) => {
       orderBy: { createdAt: 'desc' },
       include: {
         user: { select: { id: true, name: true, email: true, phone: true } },
+        address: true,
         items: {
           include: {
             product: { select: { id: true, name: true, image: true, price: true } },
@@ -93,6 +95,7 @@ exports.getProducts = async (req, res) => {
         inStock: true,
         stockQuantity: true,
         isNew: true,
+        isTrending: true,
         createdAt: true,
       },
     })
@@ -109,7 +112,7 @@ exports.getProducts = async (req, res) => {
 // POST /api/admin/products
 exports.createProduct = async (req, res) => {
   try {
-    const { name, brand, category, price, originalPrice, description, image, images, specs, isNew, stockQuantity } = req.body
+    const { name, brand, category, price, originalPrice, description, image, images, specs, isNew, isTrending, stockQuantity } = req.body
     const product = await prisma.product.create({
       data: {
         name, brand, category,
@@ -120,6 +123,7 @@ exports.createProduct = async (req, res) => {
         images: images || [],
         specs: specs || [],
         isNew: !!isNew,
+        isTrending: !!isTrending,
         inStock: (parseInt(stockQuantity) || 0) > 0,
         stockQuantity: parseInt(stockQuantity) || 0,
       },
@@ -141,6 +145,12 @@ exports.updateProduct = async (req, res) => {
     if (data.stockQuantity !== undefined) {
       data.stockQuantity = parseInt(data.stockQuantity)
       data.inStock = data.stockQuantity > 0
+    }
+    if (data.isTrending !== undefined) {
+      data.isTrending = !!data.isTrending
+    }
+    if (data.isNew !== undefined) {
+      data.isNew = !!data.isNew
     }
     const product = await prisma.product.update({ where: { id: parseInt(id) }, data })
     res.json({ success: true, data: product })
@@ -185,10 +195,13 @@ exports.deleteProduct = async (req, res) => {
 // PATCH /api/admin/orders/:id/status
 exports.updateOrderStatus = async (req, res) => {
   try {
-    const { status } = req.body
+    const { status, estimatedDelivery } = req.body
+    const data = {}
+    if (status) data.status = status
+    if (estimatedDelivery !== undefined) data.estimatedDelivery = estimatedDelivery
     const order = await prisma.order.update({
       where: { id: parseInt(req.params.id) },
-      data: { status },
+      data,
     })
     res.json({ success: true, data: order })
   } catch (err) {
@@ -323,8 +336,13 @@ exports.uploadImage = async (req, res) => {
     if (!req.file) {
       return res.status(400).json({ success: false, message: 'No image uploaded' })
     }
-    const imageUrl = `${req.protocol}://${req.get('host')}/uploads/products/${req.file.filename}`
-    res.json({ success: true, imageUrl })
+    const saved = await savePersistentMedia(req, req.file, 'products')
+    res.json({
+      success: true,
+      persistent: saved.persistent,
+      imageUrl: saved.imageUrl,
+      dataUrl: saved.dataUrl,
+    })
   } catch (err) {
     console.error('Upload error:', err)
     res.status(500).json({ success: false, message: 'Failed to upload image' })

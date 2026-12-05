@@ -54,10 +54,34 @@ exports.createOrder = async (req, res) => {
       },
     })
 
-    // 3. Persist Order in DB (PENDING until payment verified)
+    // 3. Optional: Create shipping address
+    let addressId = null
+    if (shippingInfo && (shippingInfo.address || shippingInfo.city || shippingInfo.district)) {
+      try {
+        const addr = await prisma.address.create({
+          data: {
+            userId,
+            label: shippingInfo.district ? `TN - ${shippingInfo.district}` : 'Shipping',
+            name: `${shippingInfo.firstName || ''} ${shippingInfo.lastName || ''}`.trim() || 'Customer',
+            address: shippingInfo.address || '',
+            apartment: shippingInfo.apartment || (shippingInfo.district ? `District: ${shippingInfo.district}` : null),
+            city: shippingInfo.district ? `${shippingInfo.city || ''} (${shippingInfo.district})` : (shippingInfo.city || ''),
+            state: shippingInfo.state || 'Tamil Nadu',
+            pincode: shippingInfo.pincode || '',
+            phone: shippingInfo.phone || '',
+          }
+        })
+        addressId = addr.id
+      } catch (addrErr) {
+        console.warn('Address creation note:', addrErr.message)
+      }
+    }
+
+    // 4. Persist Order in DB (PENDING until payment verified)
     const dbOrder = await prisma.order.create({
       data: {
         userId,
+        addressId:      addressId || undefined,
         subtotal,
         shippingCost,
         tax,
@@ -125,9 +149,32 @@ exports.createCODOrder = async (req, res) => {
 
     const total = subtotal + shippingCost + tax
 
+    let addressId = null
+    if (shippingInfo && (shippingInfo.address || shippingInfo.city || shippingInfo.district)) {
+      try {
+        const addr = await prisma.address.create({
+          data: {
+            userId,
+            label: shippingInfo.district ? `TN - ${shippingInfo.district}` : 'Shipping',
+            name: `${shippingInfo.firstName || ''} ${shippingInfo.lastName || ''}`.trim() || 'Customer',
+            address: shippingInfo.address || '',
+            apartment: shippingInfo.apartment || (shippingInfo.district ? `District: ${shippingInfo.district}` : null),
+            city: shippingInfo.district ? `${shippingInfo.city || ''} (${shippingInfo.district})` : (shippingInfo.city || ''),
+            state: shippingInfo.state || 'Tamil Nadu',
+            pincode: shippingInfo.pincode || '',
+            phone: shippingInfo.phone || '',
+          }
+        })
+        addressId = addr.id
+      } catch (addrErr) {
+        console.warn('Address creation note:', addrErr.message)
+      }
+    }
+
     const dbOrder = await prisma.order.create({
       data: {
         userId,
+        addressId:      addressId || undefined,
         subtotal,
         shippingCost,
         tax,

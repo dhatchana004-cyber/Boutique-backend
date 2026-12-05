@@ -2,6 +2,7 @@ const express = require('express')
 const router = express.Router()
 const { protect } = require('../middleware/authMiddleware')
 const admin = require('../controllers/adminController')
+const enquiry = require('../controllers/enquiryController')
 const upload = require('../middleware/upload')
 
 // All admin routes require authentication
@@ -41,5 +42,11 @@ router.post('/upload', upload.single('image'), admin.uploadImage)
 
 // Content Management
 router.put('/content/:pageName', admin.updateContent)
+
+// Enquiries
+router.get('/enquiries',              enquiry.getEnquiries)
+router.patch('/enquiries/:id/status', enquiry.updateEnquiryStatus)
+router.put('/enquiries/:id',          enquiry.updateEnquiryStatus)
+router.delete('/enquiries/:id',       enquiry.deleteEnquiry)
 
 module.exports = router

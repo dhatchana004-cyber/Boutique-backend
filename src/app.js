@@ -7,6 +7,7 @@ const path = require('path')
 // Routes Import
 const authRoutes    = require('./routes/authRoutes');
 const addressRoutes = require('./routes/addressRoutes');
+const { servePersistentMedia } = require('./utils/mediaStorage');
 
 const app = express()
 app.set('trust proxy', 1)
@@ -52,8 +53,18 @@ if (process.env.NODE_ENV === 'development') {
 app.use(express.json({ limit: '50mb' }))
 app.use(express.urlencoded({ limit: '50mb', extended: true }))
 
-// ── Static Files (avatar uploads) ────────────────────
+// ── Persistent Media Serving (PostgreSQL-backed + static disk fallback) ──
+app.get('/api/media/:filename', async (req, res, next) => {
+  const served = await servePersistentMedia(req.params.filename, res)
+  if (!served) return next()
+})
+
 app.use('/uploads', express.static(path.join(__dirname, '../uploads')))
+app.use('/uploads', async (req, res, next) => {
+  const filename = path.basename(req.path || '')
+  const served = await servePersistentMedia(filename, res)
+  if (!served) return next()
+})
 
 // ── Health Check ──────────────────────────────────────
 app.get('/', (req, res) => {

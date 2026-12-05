@@ -25,9 +25,14 @@ exports.getWishlist = async (req, res) => {
 exports.toggleWishlist = async (req, res) => {
   try {
     const userId    = req.user.id
-    const productId = parseInt(req.body.productId)
+    const rawId     = req.body.productId !== undefined ? req.body.productId : req.body.id
+    const productId = typeof rawId === 'object' && rawId !== null 
+      ? parseInt(rawId.id || rawId.productId, 10) 
+      : parseInt(rawId, 10)
 
-    if (!productId) return res.status(400).json({ success: false, message: 'productId is required' })
+    if (!productId || isNaN(productId)) {
+      return res.status(400).json({ success: false, message: 'productId is required' })
+    }
 
     const existing = await prisma.wishlist.findUnique({
       where: { userId_productId: { userId, productId } }

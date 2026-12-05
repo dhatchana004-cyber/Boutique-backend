@@ -3,6 +3,18 @@ const prisma = require('./src/config/db'); // Path correct-ah paarunga
 
 const PORT = process.env.PORT || 5000
 
-app.listen(PORT, () => {
-  console.log(`🚀 Luxe Precision Server running on port ${PORT}`)
+async function ensureSchema() {
+  try {
+    await prisma.$executeRawUnsafe(`ALTER TABLE "products" ADD COLUMN IF NOT EXISTS "isTrending" BOOLEAN NOT NULL DEFAULT false;`)
+    await prisma.$executeRawUnsafe(`ALTER TABLE "orders" ADD COLUMN IF NOT EXISTS "estimatedDelivery" TEXT;`)
+    await prisma.$executeRawUnsafe(`ALTER TABLE "enquiries" ALTER COLUMN "enquiryType" DROP NOT NULL;`)
+  } catch (err) {
+    console.warn('Schema sync check note:', err.message)
+  }
+}
+
+ensureSchema().finally(() => {
+  app.listen(PORT, () => {
+    console.log(`🚀 Luxe Precision Server running on port ${PORT}`)
+  })
 })
