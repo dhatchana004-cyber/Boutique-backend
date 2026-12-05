@@ -10,8 +10,20 @@ exports.getProducts = async (req, res) => {
       where: {}
     }
 
-    if (category) {
-      query.where.category = { contains: category, mode: 'insensitive' }
+    if (category && category.toLowerCase() !== 'all') {
+      const rawCat = category.trim()
+      const spaceCat = rawCat.replace(/-/g, ' ').replace(/\s+/g, ' ').trim()
+      const words = spaceCat.split(' ').filter(w => w.length > 0)
+      query.where.AND = query.where.AND || []
+      query.where.AND.push({
+        OR: [
+          { category: { contains: rawCat, mode: 'insensitive' } },
+          { category: { contains: spaceCat, mode: 'insensitive' } },
+          ...(words.length > 1
+            ? [{ AND: words.map(w => ({ category: { contains: w, mode: 'insensitive' } })) }]
+            : []),
+        ],
+      })
     }
 
     if (req.query.trending === 'true' || req.query.isTrending === 'true') {
@@ -108,22 +120,23 @@ exports.getCategories = async (req, res) => {
       orderBy: { id: 'desc' }
     })
 
+    const normalizeCatKey = (s) => (s || '').toLowerCase().replace(/[-\s]+/g, ' ').trim()
     const categoryMap = new Map()
 
     for (const p of products) {
       if (!p.category) continue
       const catName = p.category.trim()
-      const lower = catName.toLowerCase()
+      const key = normalizeCatKey(catName)
       const img = p.image || p.images?.[0] || '/assets/images/boutique_1.jpg'
-      if (!categoryMap.has(lower)) {
-        categoryMap.set(lower, {
+      if (!categoryMap.has(key)) {
+        categoryMap.set(key, {
           name: catName,
-          slug: lower,
+          slug: key.replace(/\s+/g, '-'),
           image: img,
           count: 1
         })
       } else {
-        const item = categoryMap.get(lower)
+        const item = categoryMap.get(key)
         item.count += 1
         if (!item.image && img) item.image = img
       }
@@ -150,9 +163,10 @@ exports.getCategories = async (req, res) => {
         const catName = (typeof c === 'string' ? c : (c.name || '')).trim()
         if (!catName) continue
         const lower = catName.toLowerCase()
-        processed.add(lower)
+        const normKey = normalizeCatKey(catName)
+        processed.add(normKey)
 
-        const productData = categoryMap.get(lower)
+        const productData = categoryMap.get(normKey)
         const count = productData ? productData.count : 0
         const customImage = typeof c === 'object' && c.image ? c.image : null
         const image = customImage || defaultImages[lower] || (productData ? productData.image : '/assets/images/boutique_1.jpg')

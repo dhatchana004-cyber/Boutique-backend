@@ -139,18 +139,26 @@ exports.createProduct = async (req, res) => {
 exports.updateProduct = async (req, res) => {
   try {
     const { id } = req.params
-    const data = { ...req.body }
-    if (data.price) data.price = parseFloat(data.price)
-    if (data.originalPrice !== undefined) data.originalPrice = data.originalPrice ? parseFloat(data.originalPrice) : null
-    if (data.stockQuantity !== undefined) {
-      data.stockQuantity = parseInt(data.stockQuantity)
+    const body = req.body || {}
+    const data = {}
+    if (body.name !== undefined) data.name = body.name
+    if (body.brand !== undefined) data.brand = body.brand
+    if (body.category !== undefined) data.category = body.category
+    if (body.price !== undefined && body.price !== '') data.price = parseFloat(body.price)
+    if (body.originalPrice !== undefined) data.originalPrice = body.originalPrice ? parseFloat(body.originalPrice) : null
+    if (body.description !== undefined) data.description = body.description
+    if (body.image !== undefined) data.image = body.image
+    if (body.images !== undefined) data.images = body.images
+    if (body.specs !== undefined) data.specs = body.specs
+    if (body.stockQuantity !== undefined) {
+      data.stockQuantity = parseInt(body.stockQuantity) || 0
       data.inStock = data.stockQuantity > 0
     }
-    if (data.isTrending !== undefined) {
-      data.isTrending = !!data.isTrending
+    if (body.isTrending !== undefined) {
+      data.isTrending = !!body.isTrending
     }
-    if (data.isNew !== undefined) {
-      data.isNew = !!data.isNew
+    if (body.isNew !== undefined) {
+      data.isNew = !!body.isNew
     }
     const product = await prisma.product.update({ where: { id: parseInt(id) }, data })
     res.json({ success: true, data: product })
@@ -237,24 +245,40 @@ exports.deleteOrder = async (req, res) => {
 exports.createCustomer = async (req, res) => {
   try {
     const { name, email, phone, role, password, address, city, state, pincode } = req.body
+    const cleanPhone = String(phone || '').trim()
+    const cleanEmail = email && String(email).trim() ? String(email).trim() : null
 
-    if (!name || !email || !password) {
-      return res.status(400).json({ success: false, message: 'Name, email, and password are required' })
+    if (!name || !cleanPhone || !password) {
+      return res.status(400).json({ success: false, message: 'Name, phone number, and password are required' })
     }
 
-    const existingUser = await prisma.user.findUnique({ where: { email } })
-    if (existingUser) {
-      return res.status(400).json({ success: false, message: 'Email already registered' })
+    if (cleanEmail) {
+      const existingEmail = await prisma.user.findUnique({ where: { email: cleanEmail } })
+      if (existingEmail) {
+        return res.status(400).json({ success: false, message: 'Email already registered' })
+      }
+    }
+
+    const cleanDigits = cleanPhone.replace(/\D/g, '').slice(-10)
+    if (cleanDigits.length >= 10) {
+      const allUsers = await prisma.user.findMany({ where: { phone: { not: null } }, select: { phone: true } })
+      if (allUsers.some(u => String(u.phone || '').replace(/\D/g, '').slice(-10) === cleanDigits)) {
+        return res.status(400).json({ success: false, message: 'Phone number already registered' })
+      }
     }
 
     const hashedPassword = await hashPassword(password)
 
     const user = await prisma.user.create({
       data: {
-        name, email, phone, role: role || 'USER', password: hashedPassword,
+        name,
+        email: cleanEmail,
+        phone: cleanPhone,
+        role: role || 'USER',
+        password: hashedPassword,
         ...(address && city && state && pincode ? {
           addresses: {
-            create: { name, phone: phone || '', address, city, state, pincode, isDefault: true }
+            create: { name, phone: cleanPhone, address, city, state, pincode, isDefault: true }
           }
         } : {})
       },
@@ -273,11 +297,13 @@ exports.updateCustomer = async (req, res) => {
   try {
     const { id } = req.params
     const { name, email, phone, role, addressId, address, city, state, pincode } = req.body
+    const cleanEmail = email && String(email).trim() ? String(email).trim() : null
+    const cleanPhone = phone && String(phone).trim() ? String(phone).trim() : null
 
     // Update user basic info
     const user = await prisma.user.update({
       where: { id: parseInt(id) },
-      data: { name, email, phone, role },
+      data: { name, email: cleanEmail, phone: cleanPhone, role },
     })
 
     // If address info is provided

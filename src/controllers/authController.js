@@ -3,39 +3,114 @@ const { hashPassword, comparePassword } = require('../utils/passwordUtils');
 const prisma = require('../config/db');
 const { savePersistentMedia } = require('../utils/mediaStorage');
 
+function normalizePhoneDigits(raw) {
+    return String(raw || '').replace(/\D/g, '');
+}
+
+async function findUserByPhoneOrEmail(identifier) {
+    const clean = String(identifier || '').trim();
+    if (!clean) return null;
+
+    if (clean.includes('@')) {
+        return prisma.user.findFirst({
+            where: { email: { equals: clean, mode: 'insensitive' } }
+        });
+    }
+
+    const digits = normalizePhoneDigits(clean);
+    const tail10 = digits.length >= 10 ? digits.slice(-10) : digits;
+
+    // 1. Exact phone match
+    let user = await prisma.user.findFirst({ where: { phone: clean } });
+    if (user) return user;
+
+    // 2. Match by normalized digits or last 10 digits (e.g. 9876543210 vs +91 9876543210)
+    if (tail10.length >= 7) {
+        const candidates = await prisma.user.findMany({
+            where: { phone: { not: null } }
+        });
+        user = candidates.find(u => {
+            const uDigits = normalizePhoneDigits(u.phone);
+            const uTail = uDigits.length >= 10 ? uDigits.slice(-10) : uDigits;
+            return uDigits === digits || (uTail.length >= 10 && uTail === tail10);
+        });
+        if (user) return user;
+    }
+
+    // 3. Fallback: exact username/email match
+    return prisma.user.findFirst({ where: { email: clean } });
+}
+
 // ── REGISTER ───────────────────────────────────────────
 exports.register = async (req, res) => {
     try {
         const { name, email, phone, password } = req.body;
+        const cleanPhone = String(phone || '').trim();
+        const cleanEmail = email && String(email).trim() ? String(email).trim() : null;
 
-        if (!name || !email || !password) {
-            return res.status(400).json({ success: false, message: "Please fill all required fields" });
+        if (!name || !cleanPhone || !password) {
+            return res.status(400).json({ success: false, message: "Please enter Name, Phone Number, and Password" });
         }
 
-        const existingUser = await prisma.user.findUnique({ where: { email } });
-        if (existingUser) {
-            return res.status(400).json({ success: false, message: "Email already registered" });
+        const phoneDigits = normalizePhoneDigits(cleanPhone);
+        if (phoneDigits.length < 10) {
+            return res.status(400).json({ success: false, message: "Please enter a valid 10-digit phone number" });
+        }
+
+        const tail10 = phoneDigits.slice(-10);
+        const existingWithPhone = await prisma.user.findMany({
+            where: { phone: { not: null } },
+            select: { id: true, phone: true }
+        });
+        if (existingWithPhone.some(u => normalizePhoneDigits(u.phone).slice(-10) === tail10)) {
+            return res.status(400).json({ success: false, message: "Phone number already registered" });
+        }
+
+        if (cleanEmail) {
+            const existingEmail = await prisma.user.findFirst({
+                where: { email: { equals: cleanEmail, mode: 'insensitive' } }
+            });
+            if (existingEmail) {
+                return res.status(400).json({ success: false, message: "Email already registered" });
+            }
         }
 
         const hashedPassword = await hashPassword(password);
 
         const newUser = await prisma.user.create({
             data: {
-                name,
-                email,
-                phone: phone || null,
+                name: String(name).trim(),
+                email: cleanEmail,
+                phone: cleanPhone,
                 password: hashedPassword
             }
         });
 
+        const accessToken = jwt.sign(
+            { id: newUser.id, role: newUser.role },
+            process.env.JWT_SECRET || 'access_secret',
+            { expiresIn: '15m' }
+        );
+
+        const refreshToken = jwt.sign(
+            { id: newUser.id },
+            process.env.REFRESH_SECRET || 'refresh_secret',
+            { expiresIn: '7d' }
+        );
+
         res.status(201).json({
             success: true,
-            message: "User created successfully! Please login.",
+            message: "Account created successfully!",
+            accessToken,
+            refreshToken,
             user: {
                 id: newUser.id,
                 name: newUser.name,
                 email: newUser.email,
-                phone: newUser.phone
+                phone: newUser.phone,
+                avatar: newUser.avatar,
+                role: newUser.role,
+                createdAt: newUser.createdAt
             }
         });
     } catch (error) {
@@ -46,16 +121,21 @@ exports.register = async (req, res) => {
 // ── LOGIN ──────────────────────────────────────────────
 exports.login = async (req, res) => {
     try {
-        const { email, password } = req.body;
+        const { phone, email, identifier, password } = req.body;
+        const loginId = phone || email || identifier;
 
-        const user = await prisma.user.findUnique({ where: { email } });
+        if (!loginId || !password) {
+            return res.status(400).json({ success: false, message: "Phone number and password are required" });
+        }
+
+        const user = await findUserByPhoneOrEmail(loginId);
         if (!user) {
-            return res.status(404).json({ success: false, message: "User not found" });
+            return res.status(404).json({ success: false, message: "Account not found for this phone number" });
         }
 
         const isMatch = await comparePassword(password, user.password);
         if (!isMatch) {
-            return res.status(401).json({ success: false, message: "Invalid credentials" });
+            return res.status(401).json({ success: false, message: "Invalid password" });
         }
 
         const accessToken = jwt.sign(
@@ -81,7 +161,8 @@ exports.login = async (req, res) => {
                 email: user.email,
                 phone: user.phone,
                 avatar: user.avatar,
-                role: user.role
+                role: user.role,
+                createdAt: user.createdAt
             }
         });
     } catch (error) {
