@@ -113,6 +113,7 @@ exports.createOrder = async (req, res) => {
         amount:          amountInPaise,
         currency:        'INR',
         dbOrderId:       dbOrder.id,
+        keyId:           process.env.RAZORPAY_KEY_ID,
       }
     })
   } catch (error) {
