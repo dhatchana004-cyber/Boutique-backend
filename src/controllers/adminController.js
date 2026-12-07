@@ -1,6 +1,7 @@
 const prisma = require('../config/db')
 const { hashPassword } = require('../utils/passwordUtils')
 const { savePersistentMedia } = require('../utils/mediaStorage')
+const { normalizeSizes } = require('../utils/gstHelper')
 // GET /api/admin/stats — Dashboard overview cards
 exports.getStats = async (req, res) => {
   try {
@@ -112,7 +113,11 @@ exports.getProducts = async (req, res) => {
 // POST /api/admin/products
 exports.createProduct = async (req, res) => {
   try {
-    const { name, brand, category, price, originalPrice, description, image, images, specs, isNew, isTrending, stockQuantity } = req.body
+    const {
+      name, brand, category, price, originalPrice, description,
+      image, images, specs, sizes, gstInclusive, gstRate,
+      isNew, isTrending, stockQuantity,
+    } = req.body
     const product = await prisma.product.create({
       data: {
         name, brand, category,
@@ -122,6 +127,9 @@ exports.createProduct = async (req, res) => {
         image: image || '',
         images: images || [],
         specs: specs || [],
+        sizes: normalizeSizes(sizes),
+        gstInclusive: !!gstInclusive,
+        gstRate: Math.max(0, parseFloat(gstRate) || 0),
         isNew: !!isNew,
         isTrending: !!isTrending,
         inStock: (parseInt(stockQuantity) || 0) > 0,
@@ -150,6 +158,9 @@ exports.updateProduct = async (req, res) => {
     if (body.image !== undefined) data.image = body.image
     if (body.images !== undefined) data.images = body.images
     if (body.specs !== undefined) data.specs = body.specs
+    if (body.sizes !== undefined) data.sizes = normalizeSizes(body.sizes)
+    if (body.gstInclusive !== undefined) data.gstInclusive = !!body.gstInclusive
+    if (body.gstRate !== undefined) data.gstRate = Math.max(0, parseFloat(body.gstRate) || 0)
     if (body.stockQuantity !== undefined) {
       data.stockQuantity = parseInt(body.stockQuantity) || 0
       data.inStock = data.stockQuantity > 0

@@ -1,6 +1,46 @@
 const Razorpay = require('razorpay')
 const crypto  = require('crypto')
 const prisma  = require('../config/db')
+const { calculateItemGst, roundCurrency } = require('../utils/gstHelper')
+
+async function computeOrderPricing(cartItems, shippingCost = 0, giftWrap = false) {
+  const productIds = cartItems.map(i => parseInt(i.productId || i.id, 10)).filter(Boolean)
+  const products = await prisma.product.findMany({
+    where: { id: { in: productIds } },
+    select: { id: true, price: true, gstInclusive: true, gstRate: true }
+  })
+  const productMap = Object.fromEntries(products.map(p => [p.id, p]))
+
+  let subtotal = 0
+  let tax = 0
+  const resolvedItems = []
+
+  for (const item of cartItems) {
+    const pid = parseInt(item.productId || item.id, 10)
+    const product = productMap[pid]
+    if (!product) {
+      return { missingProductId: item.productId || item.id }
+    }
+    const qty = Math.max(1, parseInt(item.quantity, 10) || 1)
+    const gst = calculateItemGst({
+      price: product.price,
+      quantity: qty,
+      gstInclusive: product.gstInclusive,
+      gstRate: product.gstRate,
+    })
+    subtotal += gst.lineSubtotal
+    tax += gst.extraGst
+    resolvedItems.push({ productId: pid, quantity: qty, price: product.price })
+  }
+
+  subtotal = roundCurrency(subtotal)
+  tax = roundCurrency(tax)
+  const parsedShipping = Math.max(0, Number(shippingCost) || 0)
+  const giftWrapCost = giftWrap ? 500 : 0
+  const total = roundCurrency(subtotal + parsedShipping + giftWrapCost + tax)
+
+  return { subtotal, shippingCost: parsedShipping, tax, total, resolvedItems }
+}
 
 // ── Razorpay Instance ──────────────────────────────────
 const razorpay = new Razorpay({
@@ -16,31 +56,18 @@ const razorpay = new Razorpay({
 exports.createOrder = async (req, res) => {
   try {
     const userId = req.user.id
-    const { cartItems, shippingInfo, shippingCost = 0, tax = 0 } = req.body
+    const { cartItems, shippingInfo, shippingCost = 0, giftWrap = false } = req.body
 
     if (!cartItems || cartItems.length === 0) {
       return res.status(400).json({ success: false, message: 'Cart is empty' })
     }
 
-    // 1. Compute subtotal from cartItems sent by client
-    const productIds = cartItems.map(i => parseInt(i.productId || i.id)).filter(Boolean)
-    const products   = await prisma.product.findMany({
-      where: { id: { in: productIds } },
-      select: { id: true, price: true }
-    })
-    const priceMap = Object.fromEntries(products.map(p => [p.id, p.price]))
-
-    let subtotal = 0
-    for (const item of cartItems) {
-      const pid = parseInt(item.productId || item.id)
-      const price = priceMap[pid]
-      if (!price) {
-        return res.status(400).json({ success: false, message: `Product ${item.productId || item.id} not found` })
-      }
-      subtotal += price * item.quantity
+    // 1. Compute subtotal & GST securely from DB product configuration
+    const pricing = await computeOrderPricing(cartItems, shippingCost, giftWrap)
+    if (pricing.missingProductId) {
+      return res.status(400).json({ success: false, message: `Product ${pricing.missingProductId} not found` })
     }
-
-    const total = subtotal + shippingCost + tax
+    const { subtotal, shippingCost: finalShippingCost, tax, total, resolvedItems } = pricing
     const amountInPaise = Math.round(total * 100)
 
     // 2. Create Razorpay Order
@@ -83,18 +110,14 @@ exports.createOrder = async (req, res) => {
         userId,
         addressId:      addressId || undefined,
         subtotal,
-        shippingCost,
+        shippingCost:   finalShippingCost,
         tax,
         total,
         paymentMethod:  'razorpay',
         paymentStatus:  'PENDING',
         status:         'PROCESSING',
         items: {
-          create: cartItems.map(item => ({
-            productId: parseInt(item.productId || item.id),
-            quantity:  item.quantity,
-            price:     priceMap[parseInt(item.productId || item.id)],
-          }))
+          create: resolvedItems
         },
         payment: {
           create: {
@@ -125,30 +148,17 @@ exports.createOrder = async (req, res) => {
 exports.createCODOrder = async (req, res) => {
   try {
     const userId = req.user.id
-    const { cartItems, shippingInfo, shippingCost = 0, tax = 0 } = req.body
+    const { cartItems, shippingInfo, shippingCost = 0, giftWrap = false } = req.body
 
     if (!cartItems || cartItems.length === 0) {
       return res.status(400).json({ success: false, message: 'Cart is empty' })
     }
 
-    const productIds = cartItems.map(i => parseInt(i.productId || i.id)).filter(Boolean)
-    const products   = await prisma.product.findMany({
-      where: { id: { in: productIds } },
-      select: { id: true, price: true }
-    })
-    const priceMap = Object.fromEntries(products.map(p => [p.id, p.price]))
-
-    let subtotal = 0
-    for (const item of cartItems) {
-      const pid = parseInt(item.productId || item.id)
-      const price = priceMap[pid]
-      if (!price) {
-        return res.status(400).json({ success: false, message: `Product ${item.productId || item.id} not found` })
-      }
-      subtotal += price * item.quantity
+    const pricing = await computeOrderPricing(cartItems, shippingCost, giftWrap)
+    if (pricing.missingProductId) {
+      return res.status(400).json({ success: false, message: `Product ${pricing.missingProductId} not found` })
     }
-
-    const total = subtotal + shippingCost + tax
+    const { subtotal, shippingCost: finalShippingCost, tax, total, resolvedItems } = pricing
 
     let addressId = null
     if (shippingInfo && (shippingInfo.address || shippingInfo.city || shippingInfo.district)) {
@@ -177,18 +187,14 @@ exports.createCODOrder = async (req, res) => {
         userId,
         addressId:      addressId || undefined,
         subtotal,
-        shippingCost,
+        shippingCost:   finalShippingCost,
         tax,
         total,
         paymentMethod:  'cod',
         paymentStatus:  'PENDING',
         status:         'PROCESSING',
         items: {
-          create: cartItems.map(item => ({
-            productId: parseInt(item.productId || item.id),
-            quantity:  item.quantity,
-            price:     priceMap[parseInt(item.productId || item.id)],
-          }))
+          create: resolvedItems
         },
       }
     })

@@ -1,4 +1,5 @@
 const prisma = require('../config/db')
+const { calculateItemGst, roundCurrency } = require('../utils/gstHelper')
 
 // GET /api/cart
 exports.getCart = async (req, res) => {
@@ -9,20 +10,30 @@ exports.getCart = async (req, res) => {
       where: { userId },
       include: {
         product: {
-          select: { name: true, price: true, image: true, brand: true, category: true }
+          select: { name: true, price: true, image: true, brand: true, category: true, gstInclusive: true, gstRate: true, sizes: true }
         }
       }
     })
 
     let cartTotal = 0
+    let cartTax = 0
     const formattedItems = cartItems.map(item => {
-      const subtotal = item.quantity * item.product.price
-      cartTotal += subtotal
+      const gst = calculateItemGst({
+        price: item.product.price,
+        quantity: item.quantity,
+        gstInclusive: item.product.gstInclusive,
+        gstRate: item.product.gstRate,
+      })
+      cartTotal += gst.lineSubtotal
+      cartTax += gst.extraGst
       return {
         id: item.id,
         productId: item.productId,
         quantity: item.quantity,
-        subtotal,
+        size: item.size || null,
+        subtotal: gst.lineSubtotal,
+        gstAmount: gst.extraGst,
+        includedGst: gst.includedGst,
         product: item.product
       }
     })
@@ -31,7 +42,8 @@ exports.getCart = async (req, res) => {
       success: true,
       data: {
         items: formattedItems,
-        cartTotal
+        cartTotal: roundCurrency(cartTotal),
+        cartTax: roundCurrency(cartTax)
       }
     })
   } catch (error) {
@@ -44,7 +56,7 @@ exports.getCart = async (req, res) => {
 exports.addToCart = async (req, res) => {
   try {
     const userId = req.user.id
-    const { productId, quantity } = req.body
+    const { productId, quantity, size } = req.body
 
     const qty = quantity || 1
 
@@ -59,10 +71,13 @@ exports.addToCart = async (req, res) => {
     })
 
     if (existingItem) {
-      // Update quantity
+      // Update quantity (and latest selected size if passed)
       await prisma.cartItem.update({
         where: { id: existingItem.id },
-        data: { quantity: existingItem.quantity + qty }
+        data: {
+          quantity: existingItem.quantity + qty,
+          ...(size ? { size } : {}),
+        }
       })
     } else {
       // Create new item
@@ -70,7 +85,8 @@ exports.addToCart = async (req, res) => {
         data: {
           userId,
           productId: parseInt(productId),
-          quantity: qty
+          quantity: qty,
+          size: size || null,
         }
       })
     }
